@@ -1,86 +1,105 @@
-# ADK Agentic Systems — Starter Demos
+# TokenHelm Observation
 
-Three minimal agent systems built with [Google's Agent Development Kit](https://google.github.io/adk-docs/) (ADK 2.3.0), each showing one core pattern.
+An enterprise **AI Observability Platform** that turns [TokenHelm](https://pypi.org/project/tokenhelm/) /
+tokenhelm-prompt usage events into cost, prompt, agent, workflow, session, and model analytics —
+built on a single canonical event contract that every layer agrees on.
+
+The project is organized as four layers, each depending only on the one above it:
+
+```
+Observation Protocol      ← the canonical ObservationEvent contract (versioned, conformance-tested)
+        ↓
+Observation SDKs          ← emit protocol-compliant events (Python, TypeScript) — protocol parity
+        ↓
+Observation Platform      ← ingest → normalize → replay → analytics → dashboard (Next.js)
+        ↓
+Connectors                ← storage/event sources behind one interface (JSONL, DuckDB, Postgres)
+```
+
+This hierarchy is the defining architecture: **the protocol is the source of truth, the SDKs
+produce it, the platform consumes it, and connectors move it** — and every analytic is derived,
+never stored, so every number is reproducible from the raw immutable events.
+
+## The four layers
+
+| Layer | Location | What it is | Key docs |
+|-------|----------|------------|----------|
+| **Observation Protocol** | `protocol/` | The canonical `ObservationEvent` schema, the conformance kit (valid/invalid fixtures + manifest), and explicit **Protocol / Schema / SDK** version separation. The executable spec everything else conforms to. | `protocol/README.md`, ADR [0002](docs/adr/0002-observation-protocol-v1.md), [0004](docs/adr/0004-protocol-conformance-kit.md) |
+| **Observation SDKs** | `sdk/python/`, `sdk/typescript/` | Idiomatic emitters that produce byte-identical protocol events. The contract guarantees **protocol parity, not feature parity** — both SDKs pass the same conformance suite. | ADR [0003](docs/adr/0003-typescript-observation-sdk.md) |
+| **Observation Platform** | `frontend/` | Next.js 15 / React 19 app: normalize → dedupe → replay → analytics (overview, prompts, agents, sessions, workflows, models, recommendations, alerts) → REST API → dashboard. Analytics are **derived and reconciliation-gated**. | ADR [0001](docs/adr/0001-core-architecture.md), `docs/architecture.md`, `docs/api.md` |
+| **Connectors** | `frontend/lib/observation/*-source.ts` | Pluggable `EventSource` backends behind one interface — `jsonl` (default), `duckdb` (scale), `postgres` (SQL). Each proves **byte-identical analytics** vs the JSONL fixtures before it ships. | `docs/event-source-plugin.md`, ADR [0005](docs/adr/0005-postgres-eventsource.md) |
+
+The `observe` CLI (in `sdk/typescript/src/cli/`) is the protocol's command-line tooling —
+`validate · lint · normalize · stats · replay · diff` over any event stream.
+
+## Reference instrumentation (where the events come from)
+
+The repo root is a working **example application** — three minimal
+[Google ADK](https://google.github.io/adk-docs/) agent demos that emit real protocol events through
+`cost_tracking.py` (a TokenHelm `BasePlugin`):
 
 | Folder | Pattern | What it shows |
 |--------|---------|---------------|
-| `single_agent/` | **Single LLM + tools** | One agent calling Python functions; writing to session state |
-| `multi_agent/` | **Coordinator + delegation** | An LLM routing requests to specialist sub-agents |
-| `pipeline_agent/` | **Sequential workflow** | A fixed 3-stage pipeline passing data via `output_key` → `{state}` |
+| `single_agent/` | Single LLM + tools | One agent calling Python functions; writing to session state |
+| `multi_agent/` | Coordinator + delegation | An LLM routing requests to specialist sub-agents |
+| `pipeline_agent/` | Sequential workflow | A fixed 3-stage pipeline passing data via `output_key` → `{state}` |
 
-## Setup
+`cost_tracking.py` is the canonical Python emitter: its `after_model_callback` fires on every model
+response (including tool round-trips and sub-agent delegation), folds reasoning tokens into output,
+prices each call, and appends an immutable `ObservationEvent` to `usage_log.jsonl` — the contract
+between the emitters and the platform.
 
-ADK is already installed in `.venv`. You only need to add model credentials.
+## Quickstart
 
-```bash
-# 1. Add a key (Google AI Studio is the quickest path)
-cp .env.example .env        # then paste your GOOGLE_API_KEY
-#   get one free at https://aistudio.google.com/apikey
-```
-
-> The `.env` at the project root is picked up by `run_demo.py`. For the web UI,
-> ADK reads a `.env` from each agent folder — copy your `.env` into
-> `single_agent/`, `multi_agent/`, and `pipeline_agent/` (or symlink it).
-
-## Run
-
-**Interactive web UI** (chat with any agent, inspect state, traces, and events):
+**Run the demos / emit events** (ADK is pre-installed in `.venv`):
 
 ```bash
-adk web .
-# open the printed URL, then pick single_agent / multi_agent / pipeline_agent
-```
-
-**CLI chat** with a single agent:
-
-```bash
-adk run single_agent
-```
-
-**From Python** (no UI):
-
-```bash
+cp .env.example .env          # paste GOOGLE_API_KEY — https://aistudio.google.com/apikey
 python run_demo.py "What's the weather in Tokyo?"
+adk web .                     # interactive UI: pick an agent, inspect state/traces/events
+python verify_tracking.py     # verify the tracking pipeline end-to-end, no API key needed
 ```
 
-## Try these prompts
-
-- `single_agent` — *"What's the weather in London? Also, my favorite city is Tokyo."*
-- `multi_agent` — *"What's the status of order A123?"* (routes to support) then *"What products do you sell?"* (routes to sales)
-- `pipeline_agent` — paste any paragraph of text; watch it become a summary → key points → blog intro
-
-## Cost & token tracking (tokenhelm)
-
-Every model call is tracked — tokens **and** cost — via [tokenhelm](https://pypi.org/project/tokenhelm/):
-
-- A single `CostTrackingPlugin` (`cost_tracking.py`) is an ADK plugin whose `after_model_callback` fires on every model response from every agent.
-- It's wired in two places so **all** run paths are covered:
-  - `run_demo.py` registers it on the `Runner` (and prints a summary at the end).
-  - each agent package exposes `app = App(root_agent=..., plugins=[CostTrackingPlugin()])`, which `adk web` / `adk run` load automatically.
-- Pricing comes from `pricing.yaml` (Gemini 3 rates there are **placeholder estimates** — replace with the official numbers from https://ai.google.dev/gemini-api/docs/pricing).
-
-**Where the numbers appear:**
-
-| Run path | Where cost shows up |
-|----------|---------------------|
-| `python run_demo.py` | console (`[tokenhelm] …` lines + a summary box) and `usage_log.jsonl` |
-| `adk web` / `adk run` | the **terminal running the server** and `usage_log.jsonl` — **not** the browser page |
-
-> The web UI's trace view shows token counts, but tokenhelm's cost line is printed
-> to the terminal, not the browser. After editing the tracking wiring, **restart
-> `adk web`** — the agent loader caches modules.
->
-> A call is only tracked once it **succeeds** — a failed call (e.g. an invalid API
-> key) errors before producing token usage, so nothing is recorded until the key works.
-
-Verify the tracking pipeline end-to-end without an API key:
+**Run the platform** (reads `usage_log.jsonl`):
 
 ```bash
-python verify_tracking.py
+cd frontend
+npm install
+npm run dev                   # http://localhost:3000
+npm test                      # Vitest — offline analytics + reconciliation suite
 ```
+
+**Use the protocol CLI / SDKs:**
+
+```bash
+# Python SDK
+cd sdk/python && pip install -e . && python -m pytest
+
+# TypeScript SDK + observe CLI
+cd sdk/typescript && npm install && npm test
+npx observe validate usage_log.jsonl
+```
+
+**Switch storage connector** (zero analytics changes):
+
+```bash
+EVENT_SOURCE=postgres PG_DSN=postgres://… npm run start   # or EVENT_SOURCE=duckdb
+```
+
+## Governance
+
+Development is gated by the CI workflow (`.github/workflows/ci.yml`) with five jobs —
+`python-sdk`, `typescript-sdk`, `frontend`, `platform-verification`, and the aggregate **`gates`**
+job that all PRs into `main` must pass. Architectural decisions are recorded as ADRs under
+`docs/adr/`; the five reconciliation identities (decimal-exact, replay-deterministic) are enforced
+as tests, not conventions. New connectors must prove byte-identical analytics against the JSONL
+fixtures before merging.
 
 ## Notes
 
-- **Model:** all agents use `gemini-3-flash-preview`. Change the `model=` arg to use another Gemini model or, via `LiteLlm`, OpenAI/Anthropic/Ollama models.
-- **`SequentialAgent`** (used in `pipeline_agent`) is marked deprecated in ADK 2.3.0 in favor of the newer graph-based `Workflow` API, but it still works and remains the simplest way to express a linear pipeline. Migrate to `Workflow` only if you need branching/parallel graphs.
-- **404 on a model?** It's almost always a location issue, not the model name — set `GOOGLE_CLOUD_LOCATION=global` (Vertex) or use AI Studio.
+- **Model:** the demo agents use `gemini-3-flash-preview`; pricing in `pricing.yaml` is placeholder —
+  replace with official rates before trusting dollar figures.
+- **Cost output:** `adk web` prints tokenhelm's cost line to the **terminal**, not the browser; the
+  trace view shows token counts only. Restart `adk web` after editing tracking wiring (module cache).
+- **Immutability:** the platform never writes to `usage_log.jsonl` — emitters append, the platform
+  reads. Every metric is reproducible by replaying the raw events.
