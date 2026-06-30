@@ -1,60 +1,40 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import "./globals.css";
+import { Sidebar } from "@/components/shell/Sidebar";
+import { TopBar } from "@/components/shell/TopBar";
+import { ContextPanel } from "@/components/shell/ContextPanel";
+import { ThemeApplier } from "@/components/shell/ThemeApplier";
+import { CommandPalette } from "@/components/shell/CommandPalette";
+import { ObservationEventInspector } from "@/components/inspector/ObservationEventInspector";
 
 export const metadata: Metadata = {
-  title: "AI Observability Platform",
+  title: "AI Runtime OS",
   description:
-    "Observability over TokenHelm / tokenhelm-prompt events: cost, prompt, agent, workflow, and session analytics derived from immutable ObservationEvents.",
+    "Runtime-first interface over immutable ObservationEvents: live monitoring, interactive analytics, deterministic replay, and graph exploration.",
 };
 
 /**
- * Shared dashboard shell + cross-page nav. Later phases light up the prompt/agent/
- * workflow/session/model/recommendation/alert pages; in the MVP only Overview is
- * implemented (the others are placeholders linked here for orientation).
+ * AppShell (FR-001) — sidebar (five workspaces) + top bar + workspace content +
+ * persistent context panel, with the universal inspector mounted globally. Theme is
+ * applied from settingsStore. The old eight-page nav is gone.
  */
-// `ready` items are live links; others are placeholders for later phases and render
-// as muted, non-clickable labels so the MVP nav has no broken links.
-const NAV = [
-  { href: "/", label: "Overview", ready: true },
-  { href: "/prompts", label: "Prompts", ready: true },
-  { href: "/agents", label: "Agents", ready: true },
-  { href: "/workflows", label: "Workflows", ready: true },
-  { href: "/sessions", label: "Sessions", ready: true },
-  { href: "/models", label: "Models", ready: true },
-  { href: "/recommendations", label: "Recommendations", ready: true },
-  { href: "/alerts", label: "Alerts", ready: true },
-];
-
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-slate-950 text-slate-100">
-        <header className="border-b border-slate-800 bg-slate-900/60">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3">
-            <span className="text-sm font-semibold text-slate-100">AI Observability</span>
-            <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-400">
-              {NAV.map((item) =>
-                item.ready ? (
-                  <Link key={item.href} href={item.href} className="hover:text-slate-100">
-                    {item.label}
-                  </Link>
-                ) : (
-                  <span
-                    key={item.href}
-                    title="Coming in a later phase"
-                    className="cursor-not-allowed text-slate-600"
-                  >
-                    {item.label}
-                  </span>
-                ),
-              )}
-            </nav>
+      <body className="min-h-screen bg-slate-950 text-slate-100 antialiased">
+        <ThemeApplier />
+        <div className="flex min-h-screen">
+          <Sidebar />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TopBar />
+            <main className="min-w-0 flex-1 overflow-auto px-6 py-5">{children}</main>
           </div>
-        </header>
-        {children}
+          <ContextPanel />
+        </div>
+        <CommandPalette />
+        <ObservationEventInspector />
       </body>
     </html>
   );

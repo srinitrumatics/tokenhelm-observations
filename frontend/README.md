@@ -1,27 +1,47 @@
-# AI Observability Platform (TokenHelm Analytics)
+# AI Runtime OS (TokenHelm)
 
-A read-only Next.js 15 / React 19 app that turns the ADK demos' append-only
-`usage_log.jsonl` into operational analytics over a canonical **`ObservationEvent`** model:
-cost/overview, prompt, agent, session, workflow, and model/provider analytics, plus
-rule-based **recommendations** and **alerts**, cross-entity **search**, and **export**.
+A Next.js 15 / React 19 **runtime-first interface** over a canonical **`ObservationEvent`**
+model. It replaces the original eight standalone analytics pages with five interconnected
+**workspaces** — Runtime, Analytics, Replay, Explorer, Settings — so you navigate the runtime
+itself rather than isolated tables. Everything is clickable, replayable, searchable, connected,
+and explainable; every number is **derived from immutable ObservationEvents**.
 
 It **never writes** to the event log (Constitution III) and surfaces unpriced calls
-honestly — they count tokens but contribute no cost (Constitution V). Every analytics view
-is a pure, deterministic function of `ObservationEvent[]`, so totals reconcile decimal-exact
-and replay reproduces identical results.
+honestly — they count tokens but contribute no cost (Constitution V). Every view is a pure,
+deterministic function of `ObservationEvent[]`, computed through the unchanged `lib/analytics`
+**engine of record**, so totals reconcile decimal-exact and replay reproduces identical results.
 
-## Pages
+## Workspaces
 
 | Route | What it shows |
 |-------|---------------|
-| `/` | Overview — KPIs, spend-over-time, cost by model/provider |
-| `/prompts`, `/prompts/[prompt]` | Prompt leaderboard, versions, flags, detail |
-| `/agents`, `/agents/[agent]` | Agent leaderboard, execution tree, rolled-up cost, detail |
-| `/sessions`, `/sessions/[session]` | Session explorer, timeline, execution trace, JSON inspector |
-| `/workflows`, `/workflows/[workflow]` | Workflow leaderboard, execution graph, trends |
-| `/models` | Model & provider analytics + comparison |
-| `/recommendations` | Optimization recommendations (category/severity filters, evidence) |
-| `/alerts` | Operational alerts (active / timeline / history, acknowledge & resolve) |
+| `/runtime` | **Live monitoring** — SSE event feed, running workflows / active agents / sessions / current models, reconciled cost summary. Auto-updates with no refresh. |
+| `/analytics` | **Interactive analytics** — dimension tabs (overview / cost / prompt / agent / workflow / session / model / provider) rendered as treemap / bar / area / sunburst charts with click-to-cross-filter and CSV export. Each chart is paired with a reconciled data table. |
+| `/replay` | **Deterministic replay** — pick a session or workflow, then Play / Pause / Step / Prev / Next / Speed / Jump through its events on a timeline; running totals reconcile with the engine. Order is fixed by `(timestamp, event_id)`, independent of playback speed. |
+| `/explorer` | **Graph exploration** — React Flow views (workflow / agent / prompt / session / model) built purely from events; zoom / pan / search / node inspector with edge metrics. |
+| `/settings` | Theme (dark / light / system), active-window minutes, and live-source status. |
+
+Cross-cutting shell (every workspace): a **command palette** (`Ctrl/Cmd+K`) that searches
+across all entities, a persistent **context panel** (recommendations, alerts, notifications,
+pinned workflow/session), and a universal **ObservationEvent inspector** reachable from any row,
+chart segment, graph node, or timeline marker — never more than three clicks between entities.
+
+> The eight old routes (`/prompts`, `/agents`, `/workflows`, `/sessions`, `/models`,
+> `/recommendations`, `/alerts`) are retired; each **redirects** into the workspace that now
+> owns its capability (see `next.config.ts`), so old bookmarks and deep links keep working.
+
+## Live model (SSE)
+
+Live updates use **Server-Sent Events**, not WebSockets — the data flow is one-directional
+(server → browser), so SSE is the simpler fit and needs no extra protocol.
+
+- `GET /api/stream` (Node runtime) tails the JSONL log via `fs.watch` and emits each new
+  `ObservationEvent` as it is appended, plus periodic keepalives and a `reset` on truncation.
+  The pure tail logic (`lib/live/tail.ts`) is byte-offset based and unit-tested offline.
+- `GET /api/runtime?window=<min>` returns a reconciled snapshot (active lists + cost summary),
+  derived **server-side** so the browser never re-derives 100k events on the main thread.
+- Streaming is only offered when the active `EVENT_SOURCE` can tail (JSONL). For DB sources the
+  Runtime workspace falls back to periodic snapshot polling; `liveAvailable` reflects this.
 
 ## Prerequisites
 
@@ -76,8 +96,11 @@ node scripts/bench.mjs 200000
 
 ```bash
 npm test         # Vitest: aggregation precision, the 5 reconciliation identities,
-                 # recommendations/alerts, search/export, DuckDB sink equivalence
+                 # recommendations/alerts, search/export, DuckDB sink equivalence, plus the
+                 # Runtime OS suites — SSE tail, runtime/analytics-view reconciliation,
+                 # replay determinism, palette search, graph build, alert immutability
 npm run typecheck
+npm run build    # production build (also regenerates route types)
 ```
 
 The pure `lib/` parser/analytics are unit-tested offline with no API key or network
@@ -97,6 +120,22 @@ The pure `lib/` parser/analytics are unit-tested offline with no API key or netw
 - **Recommendations & alerts** (`lib/analytics/recommendations.ts`, `alerts.ts`) are
   *consumers* of those analytics — no independent aggregates. Alert lifecycle
   (acknowledge/resolve) lives in `lib/alert-state.ts` and never mutates events.
+- **The workspaces are a derived visualization layer.** `lib/runtime/` (snapshot + active
+  projection), `lib/replay/engine.ts` (canonical-sorted, deterministic stepper),
+  `lib/graph/builders.ts` (bipartite graph builders), and `lib/analytics-view/` all read the
+  same immutable events through `lib/analytics`. zustand stores (`lib/stores/*`) hold only UI
+  state (selection, position, theme, pins) — never event data — so reconciliation and replay
+  fidelity hold by construction.
+
+## Accessibility & responsiveness
+
+- WCAG AA: keyboard-operable command palette (combobox/listbox + `aria-activedescendant`),
+  replay transport (`role="toolbar"`, labelled controls), live feed (`role="log"`,
+  `aria-live="polite"`), nav landmarks with `aria-current`, a global `:focus-visible` ring, and
+  `prefers-reduced-motion` support. Every visual-only chart is paired with an equivalent data
+  table (the chart is a `<figure>`; the table carries an `sr-only` caption).
+- Responsive across desktop and tablet: the sidebar collapses to icons below `md`, the context
+  panel appears at `xl`, and every workspace lays out with responsive grids / wrapping toolbars.
 
 ## Docs
 

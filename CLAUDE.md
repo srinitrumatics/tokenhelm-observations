@@ -129,8 +129,11 @@ dashboard intact (`/api/usage` + `lib/aggregate.ts` are untouched). Key addition
   workflows, models, **recommendations**, **alerts**, **search**, **export**). Every analytics
   module partitions all events into named groups + an explicit `unattributed` bucket, so the five
   reconciliation identities hold by construction — gated by `lib/__tests__/reconcile.test.ts`.
-- **Pages:** Overview `/`, `/prompts`, `/agents`, `/sessions`, `/workflows`, `/models`,
-  `/recommendations`, `/alerts` (nav in `app/layout.tsx`).
+- **Pages (SUPERSEDED by spec 006):** spec 002 shipped eight standalone routes (Overview `/`,
+  `/prompts`, `/agents`, `/sessions`, `/workflows`, `/models`, `/recommendations`, `/alerts`). These
+  page routes are **gone** — their views were rebuilt inside the five spec-006 workspaces (see below).
+  The per-dimension `lib/analytics/*` modules and `app/api/*` routes that backed them are reused
+  unchanged.
 - **Recommendations & alerts are CONSUMERS** of the validated analytics (no independent
   aggregates). Alert lifecycle (acknowledge/resolve) lives in `lib/alert-state.ts` and **never**
   mutates `ObservationEvent`s; ids are deterministic and timestamps are data-derived, so replay
@@ -149,6 +152,45 @@ dashboard intact (`/api/usage` + `lib/aggregate.ts` are untouched). Key addition
   validated architectural decisions; read it before changing the foundation), `docs/architecture.md`,
   `docs/api.md`, `docs/event-source-plugin.md`, `docs/deployment.md`.
 
+### AI Runtime OS frontend (spec 006 — the current UI)
+
+The active branch (`006-ai-runtime-os-frontend`) **re-architects the whole UI** into a Runtime-first
+**AI Runtime OS** (`app/layout.tsx` title is now "AI Runtime OS"; the npm package is still named
+`cost-analytics-dashboard`). The eight standalone pages are replaced by **five workspaces** behind one
+AppShell. This is a **derived visualization layer only** — `lib/analytics/*` and `lib/observation/*`
+are reused **verbatim** as the engine of record; **every number must reconcile exactly** with them
+(zero mismatch), and the UI computes no authoritative metric. Read `specs/006-ai-runtime-os-frontend/plan.md`
+before changing the foundation.
+
+- **Workspaces (routes):** `/runtime` (default, `app/page.tsx` → Runtime), `/analytics`, `/replay`,
+  `/explorer`, `/settings`. Shell chrome lives in `components/shell/` (Sidebar, TopBar, ContextPanel,
+  CommandPalette ⌘/Ctrl+K, NotificationCenter); the universal `components/inspector/ObservationEventInspector`
+  is mounted globally and reachable from every entity. Per-workspace UI is under
+  `components/{runtime,analytics,replay,explorer}/`.
+- **Live feed = SSE, JSONL-only.** `app/api/stream/route.ts` (`GET /api/stream`, Node runtime) tails
+  the append-only JSONL log via `node:fs.watch` + incremental read (`lib/live/tail.ts`), starting at
+  EOF (no backfill), one `event:` SSE frame per appended line, `reset` on truncation/rotation,
+  keepalive comments. Non-JSONL sources (DuckDB/Postgres) **cannot** be tailed → it returns **409
+  `liveAvailable:false`** and the UI shows a static snapshot. Client consumes it with the browser's
+  native `EventSource` (auto-reconnect) via `lib/live/useLiveEvents.ts`. `app/api/runtime/route.ts`
+  serves the current-active snapshot.
+- **Derived runtime state:** `lib/runtime/deriveActive.ts` projects a rolling-window "what's active
+  now" view (derived only, never stored). **Replay** (`lib/replay/engine.ts`) is a deterministic
+  client stepper over events sorted by **`(timestamp, event_id)`** — the *same* canonical order as
+  `lib/observation`'s `sortEvents`, so replay order == analytics order. **Graphs**
+  (`lib/graph/builders.ts`) derive nodes+edges per view and render via **React Flow** (`@xyflow/react`)
+  in `components/explorer/GraphCanvas`. Advanced charts (sunburst/heatmap/sankey) use **`@nivo/*`**
+  (`components/analytics/nivo-charts.tsx`); simpler charts stay on `recharts`.
+- **State:** eight **Zustand** stores in `lib/stores/` (`runtime`, `replay`, `selection`, `graph`,
+  `search`, `alert`, `recommendation`, `settings`). Selection/alerts/recs are cross-workspace and
+  **never** mutate `ObservationEvent`s (same immutability rule as spec 002). Deep-link URLs for every
+  entity are built **only** through `lib/nav.ts` `hrefFor()` ("everything clickable").
+- **New tests (still offline, no API key):** `lib/__tests__/` adds `runtime-reconcile`, `derive-active`,
+  `live-tail`, `replay-determinism`, `replay-reconcile`, `analytics-views-reconcile`, `analytics-export`,
+  `graph-build`, `nav`, `palette-search`, `alert-immutability`. The reconciliation parity identities
+  (`reconcile.ts`) are re-run against the rebuilt workspace views — keep them green when touching any
+  view. Test stubs live in `lib/__tests__/stubs/` (`make-event.ts`, `temp-log.ts`).
+
 ## Other notes
 
 - `SequentialAgent` (in `pipeline_agent`) is marked deprecated in ADK 2.3.0 in favor of the
@@ -162,9 +204,14 @@ dashboard intact (`/api/usage` + `lib/aggregate.ts` are untouched). Key addition
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/002-ai-observability-platform/plan.md` (AI Observability Platform — turns
-TokenHelm/tokenhelm-prompt events into a unified observability platform around a canonical
-`ObservationEvent` contract: a Python emitter enrichment in `cost_tracking.py` plus a storage-agnostic
-analytics layer in `frontend/` (`lib/observation/` + `lib/analytics/`). Builds on the shipped Cost
-Analytics Dashboard at `specs/001-cost-analytics-dashboard/plan.md`).
+`specs/006-ai-runtime-os-frontend/plan.md` (AI Runtime OS Frontend — re-architects the `frontend/`
+app from eight standalone pages into five workspaces (Runtime/Analytics/Replay/Explorer/Settings) as a
+derived visualization layer over the immutable `ObservationEvent` stream. Live monitoring via a
+frontend-owned **SSE** route tailing the append-only JSONL log (DuckDB/Postgres = snapshot, no live
+feed in v1); deterministic replay ordered by `(timestamp, event_id)`; graph exploration via React
+Flow; new charts via `@nivo/*`; 8 Zustand stores. Reuses `lib/analytics` + `lib/observation`
+**unchanged** as the engine of record — every UI number must reconcile exactly (zero mismatch). No
+backend/protocol/SDK/storage changes. Builds on the observability platform at
+`specs/002-ai-observability-platform/plan.md` and the dashboard at
+`specs/001-cost-analytics-dashboard/plan.md`).
 <!-- SPECKIT END -->
